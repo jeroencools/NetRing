@@ -49,6 +49,8 @@ function Write-NRBanner {
     }
     Write-Host '   "One NetRing to rule them all"' -ForegroundColor $script:NRTheme.Accent
     Write-Host ''
+    Write-NRNicSummary
+    Write-Host ''
     $loaded = @($Context.Modules | Where-Object { $_.Status -eq 'Loaded' }).Count
     $failed = @($Context.Modules | Where-Object { $_.Status -eq 'Failed' }).Count
     Write-Host ("   v{0}  |  {1} module(s) loaded" -f $Context.Version, $loaded) -ForegroundColor $script:NRTheme.Muted -NoNewline
@@ -96,4 +98,113 @@ function Write-NRWarn {
 function Write-NRError {
     param([Parameter(Mandatory)][string]$Message)
     Write-Host ("  [x] {0}" -f $Message) -ForegroundColor $script:NRTheme.Error
+}
+
+# ----------------------------------------------------------------------------
+# Network summary under the banner: one short line per active adapter.
+# Read fresh every time the banner is shown (so a DHCP renew is visible).
+# Any problem here only hides the summary, it never stops NetRing.
+# ----------------------------------------------------------------------------
+
+function Get-NRActiveNics {
+    # Returns @{ Name; Ip; Prefix; Gateway; Dhcp; Dns } per connected adapter
+    # with an IPv4 address. Uses CIM (WMI): one query, also gives the DHCP server.
+    $ipv4 = '^\d{1,3}(\.\d{1,3}){3}$'
+    $result = @()
+    if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) { return }
+
+    $configs = @(Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = TRUE' -ErrorAction Stop)
+
+    # Friendly names ("Wi-Fi", "Ethernet") of the adapters that are connected.
+    $names = @{}
+    $namesKnown = $false
+    try {
+        foreach ($a in @(Get-CimInstance -ClassName Win32_NetworkAdapter -Filter 'NetEnabled = TRUE' -ErrorAction Stop)) {
+            $names[[int]$a.InterfaceIndex] = [string]$a.NetConnectionID
+        }
+        $namesKnown = $true
+    } catch { }
+
+    foreach ($c in $configs) {
+        $index = [int]$c.InterfaceIndex
+        if ($namesKnown -and -not $names.ContainsKey($index)) { continue }   # not connected
+
+        $ips = @($c.IPAddress)
+        $masks = @($c.IPSubnet)
+        $ip = ''
+        $mask = ''
+        for ($i = 0; $i -lt $ips.Count; $i++) {
+            if ([string]$ips[$i] -match $ipv4 -and [string]$ips[$i] -ne '0.0.0.0') {
+                $ip = [string]$ips[$i]
+                if ($i -lt $masks.Count) { $mask = [string]$masks[$i] }
+                break
+            }
+        }
+        if (-not $ip) { continue }
+
+        $prefix = ''
+        if ($mask -match $ipv4) {
+            $bits = 0
+            foreach ($octet in $mask.Split('.')) { $bits += ([Convert]::ToString([int]$octet, 2) -replace '0', '').Length }
+            $prefix = [string]$bits
+        }
+
+        $name = ''
+        if ($names.ContainsKey($index)) { $name = $names[$index] }
+        if (-not $name) { $name = [string]$c.Description }
+
+        $dhcp = 'static'
+        if ($c.DHCPEnabled) {
+            $dhcp = '?'
+            if ([string]$c.DHCPServer -match $ipv4) { $dhcp = [string]$c.DHCPServer }
+        }
+
+        $result += @{
+            Name    = $name
+            Ip      = $ip
+            Prefix  = $prefix
+            Gateway = (@($c.DefaultIPGateway | Where-Object { [string]$_ -match $ipv4 }) -join ', ')
+            Dhcp    = $dhcp
+            Dns     = @($c.DNSServerSearchOrder | Where-Object { [string]$_ -match $ipv4 })
+        }
+    }
+    # Adapters with a gateway (the ones that reach the internet) first.
+    # The caller wraps the output in @(), so no array tricks are needed here.
+    $result | Sort-Object @{ Expression = { if ($_.Gateway) { 0 } else { 1 } } }, @{ Expression = { $_.Name } }
+}
+
+function Write-NRNicSummary {
+    try {
+        $nics = @(Get-NRActiveNics)
+    } catch {
+        Write-Host '   (network information not available)' -ForegroundColor $script:NRTheme.Dim
+        return
+    }
+    if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) {
+        Write-Host '   (network information is only shown on Windows)' -ForegroundColor $script:NRTheme.Dim
+        return
+    }
+    if ($nics.Count -eq 0) {
+        Write-Host '   No active network connection.' -ForegroundColor $script:NRTheme.Warn
+        return
+    }
+    foreach ($n in $nics) {
+        $name = $n.Name
+        if ($name.Length -gt 15) { $name = $name.Substring(0, 14) + '~' }
+        $address = $n.Ip
+        if ($n.Prefix) { $address = "{0}/{1}" -f $n.Ip, $n.Prefix }
+        $gateway = $n.Gateway
+        if (-not $gateway) { $gateway = '-' }
+        $dns = @($n.Dns) -join ', '
+        if (-not $dns) { $dns = '-' }
+
+        Write-Host ("   {0,-16}" -f $name) -ForegroundColor $script:NRTheme.Key -NoNewline
+        Write-Host ("{0,-19}" -f $address) -ForegroundColor $script:NRTheme.Text -NoNewline
+        Write-Host 'gw ' -ForegroundColor $script:NRTheme.Dim -NoNewline
+        Write-Host ("{0,-16}" -f $gateway) -ForegroundColor $script:NRTheme.Muted -NoNewline
+        Write-Host 'dhcp ' -ForegroundColor $script:NRTheme.Dim -NoNewline
+        Write-Host ("{0,-16}" -f $n.Dhcp) -ForegroundColor $script:NRTheme.Muted -NoNewline
+        Write-Host 'dns ' -ForegroundColor $script:NRTheme.Dim -NoNewline
+        Write-Host $dns -ForegroundColor $script:NRTheme.Muted
+    }
 }

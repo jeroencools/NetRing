@@ -44,7 +44,7 @@ NetRing has a small core and a set of independent modules.
 
 | Component | Responsibility |
 |-----------|----------------|
-| **Core** | Shows the banner, builds the menus, parses aliases and loads the modules. |
+| **Core** | Shows the banner with a short network summary (one line per active adapter: IP/prefix, gateway, DHCP server, DNS), builds the menus, parses aliases and loads the modules. |
 | **Modules** | Each module contains one or more tools and registers its own menu entries and aliases with the core. |
 | **Isolation layer** | Every module is loaded and executed inside its own error boundary. If a module fails to load or throws an error, NetRing reports it and keeps running. |
 
@@ -127,7 +127,7 @@ Built in commands:
 | `help <alias>` | Show help and parameters for a specific tool. |
 | `aliases` | List all available aliases. |
 | `modules` | List loaded modules and their status. |
-| `menu` / Enter | Show the current menu again. |
+| `menu` / Enter | Show the current menu again. In the main menu the banner and the network summary come back too, freshly read. |
 | `back` / `0` | Return to the previous menu. |
 | `reload` | Reload all modules without restarting. |
 | `clear` | Clear the screen. |
@@ -140,7 +140,7 @@ NetRing/
 ├── NetRing.ps1               # Entry point
 ├── Core/                     # The core, never contains tool logic
 │   ├── Categories.psd1       # Menu categories: order and names        
-│   ├── Console.ps1           # Banner, colors, output helpers
+│   ├── Console.ps1           # Banner, network summary, colors, output helpers
 │   ├── ModuleLoader.ps1      # Discovers, validates and loads modules
 │   ├── AliasParser.ps1       # Tokenizer, argument binding, error boundary
 │   └── Menu.ps1              # Menu engine, built in commands, shell loop

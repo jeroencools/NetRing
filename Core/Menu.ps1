@@ -34,6 +34,14 @@ function Show-NRMenu {
     Write-Host ''
 }
 
+function Show-NRHome {
+    # Enter or 'menu': in the main menu the banner with the network summary
+    # comes back too, inside a category only that category's menu.
+    param([Parameter(Mandatory)][hashtable]$Context)
+    if (-not $Context.Location) { Write-NRBanner -Context $Context }
+    Show-NRMenu -Context $Context
+}
+
 function Write-NRCategoryItem {
     # One line in the main menu:  1) This machine   1 tool
     # Empty categories are shown in gray, so the numbers never change.
@@ -78,7 +86,7 @@ function Show-NRHelp {
             'help <alias>' = 'Show help and parameters for a tool'
             'aliases'      = 'List all available aliases'
             'modules'      = 'List modules and their status'
-            'menu'         = 'Show the current menu (or press Enter)'
+            'menu'         = 'Show the current menu (or press Enter); in the main menu also the banner and network info'
             'back / 0'     = 'Return to the previous menu'
             'reload'       = 'Reload all modules'
             'clear'        = 'Clear the screen'
@@ -214,7 +222,7 @@ function Invoke-NRCommand {
     )
 
     if ($Tokens.Count -eq 0) {
-        Show-NRMenu -Context $Context
+        Show-NRHome -Context $Context
         return $true
     }
 
@@ -226,7 +234,7 @@ function Invoke-NRCommand {
         'exit'    { return $false }
         'quit'    { return $false }
         'back'    { return (Select-NRMenuNumber -Context $Context -Number 0) }
-        'menu'    { Show-NRMenu -Context $Context; return $true }
+        'menu'    { Show-NRHome -Context $Context; return $true }
         'help'    {
             if ($rest.Count -gt 0) { Show-NRHelp -Context $Context -Alias $rest[0] } else { Show-NRHelp -Context $Context }
             return $true
