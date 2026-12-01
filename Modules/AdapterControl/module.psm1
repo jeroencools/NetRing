@@ -89,14 +89,39 @@ function Test-NicAdmin {
 }
 
 function Get-NicDefaultIndex {
-    # Interface index of the default route (lowest total metric), or -1.
+    # Interface index of the adapter Windows uses to reach the internet, or -1.
+    # 1. Ask the OS which local address it would use for 8.8.8.8: a UDP
+    #    "connect" sends no packet, but makes Windows pick the route exactly
+    #    like it does for real traffic (route metric + interface metric,
+    #    only connected adapters).
+    $socket = $null
     try {
-        $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop |
-            Sort-Object { try { [int]$_.RouteMetric + [int]$_.InterfaceMetric } catch { [int]$_.RouteMetric } } |
-            Select-Object -First 1
-        if ($route) { return [int]$route.ifIndex }
+        $socket = New-Object System.Net.Sockets.Socket([System.Net.Sockets.AddressFamily]::InterNetwork, [System.Net.Sockets.SocketType]::Dgram, [System.Net.Sockets.ProtocolType]::Udp)
+        $socket.Connect([System.Net.IPAddress]::Parse('8.8.8.8'), 53)
+        $local = $socket.LocalEndPoint.Address.ToString()
+        if ($local -and $local -ne '0.0.0.0') {
+            $address = @(Get-NetIPAddress -IPAddress $local -AddressFamily IPv4 -ErrorAction Stop) | Select-Object -First 1
+            if ($address) { return [int]$address.InterfaceIndex }
+        }
+    } catch {
+    } finally {
+        if ($socket) { $socket.Dispose() }
+    }
+    # 2. Fallback: the active default routes (not the stored ones of
+    #    disconnected adapters), lowest route metric + interface metric.
+    $best = [int]::MaxValue
+    $index = -1
+    try {
+        foreach ($route in @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -PolicyStore ActiveStore -ErrorAction Stop)) {
+            $adapter = Get-NetAdapter -InterfaceIndex $route.ifIndex -ErrorAction SilentlyContinue
+            if ($adapter -and [string]$adapter.Status -ne 'Up') { continue }
+            $ifMetric = 0
+            try { $ifMetric = [int](Get-NetIPInterface -InterfaceIndex $route.ifIndex -AddressFamily IPv4 -ErrorAction Stop).InterfaceMetric } catch { }
+            $total = [int]$route.RouteMetric + $ifMetric
+            if ($total -lt $best) { $best = $total; $index = [int]$route.ifIndex }
+        }
     } catch { }
-    return -1
+    return $index
 }
 
 function Get-NicList {

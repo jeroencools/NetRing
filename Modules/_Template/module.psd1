@@ -9,7 +9,7 @@
     Author       = ''
     Description  = 'Short description of the module.'
     # Menu category: a Key from Core/Categories.psd1
-    # local, discovery, connectivity, dns, services, web, calculators, security
+    # local, discovery, connectivity, web, security, monitoring, calculators
     Category     = 'calculators'
     MinPSVersion = '5.1'
 
@@ -18,6 +18,8 @@
             Name        = 'Example tool'
             Alias       = 'example'      # unique, no spaces, not a number
             Command     = 'Invoke-NRExample'
+            # Optional: position in the category menu, lower = higher up (default 50).
+            # Order       = 50
             Description = 'What the tool does in one sentence.'
             Parameters  = @(
                 # Order = order of positional arguments in alias mode.

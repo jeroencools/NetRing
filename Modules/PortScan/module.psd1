@@ -3,13 +3,14 @@
     Version      = '0.1.0'
     Author       = 'NetRing'
     Description  = 'TCP port scan of one host, a range or a subnet, with service explanations and CSV export.'
-    Category     = 'services'       # key from Core/Categories.psd1
+    Category     = 'discovery'      # key from Core/Categories.psd1
     MinPSVersion = '5.1'
 
     Tools = @(
         @{
             Name        = 'Port scan'
             Alias       = 'ports'
+            Order       = 20   # position in the category menu (lower = higher up)
             Command     = 'Invoke-NRPortScan'
             Description = 'Which TCP ports are open, closed or filtered? Only scan hosts you own or may scan.'
             Parameters  = @(

@@ -82,14 +82,15 @@ The main menu always shows the same categories in the same order, so the numbers
 
 | Nr | Category | Question it answers |
 |----|----------|---------------------|
-| 1 | This machine | How is my own computer configured? |
-| 2 | Discovery | Who is on my network? |
+| 1 | This machine | How is my own computer set up? |
+| 2 | Discovery | What is on the network, and which services do the hosts run? |
 | 3 | Connectivity | Can I reach a host, and along which path? |
-| 4 | DNS | Does name resolution work? |
-| 5 | Services | Which services run on a host? |
-| 6 | Web | Is that website or certificate in order? |
+| 4 | DNS & Web | Does the name resolve, and what does the server answer? |
+| 5 | Security | Is it set up safely? |
+| 6 | Monitoring | What happens over time? |
 | 7 | Calculators | Network math, no network needed |
-| 8 | Security | Are there weak spots? |
+
+The order runs from your own computer outwards. New categories are only added at the bottom, so the numbers of the existing ones stay the same.
 
 The categories are defined in `Core/Categories.psd1`. Modules with an unknown category end up in an extra category `Other`.
 
@@ -162,8 +163,8 @@ NetRing/
 | Module | Category | Alias | Description |
 |--------|----------|-------|-------------|
 | NetScan | Discovery | `scan [Subnet] [Timeout] [Resolve] [Ask]` | Who is on my network? Scans a subnet (`192.168.1.0/24`), a range (`192.168.1.100-200`) or one address. Pings every address in parallel and combines it with the ARP table (devices that block ping still show up), vendor from the MAC address, hostname and a rough guess of the device type based on gateway, name, vendor and TTL. No port scan. Asks for confirmation and warns to only scan networks you may scan. Put the IEEE `oui.txt` in `Modules/NetScan` for a complete vendor list. |
-| PortScan | Services | `ports <Target> [Ports] [Timeout] [Banner] [Show] [Ask] [Export]` | TCP connect scan of one host, a range or a subnet. Ports as a single port, list, range or preset (`top`, `web`, `windows`, `mail`, `remote`, `all`). Shows open, closed (refused) and filtered (no answer, firewall), with service explanation, risk notes and optional banners. One host: a table; several hosts: a grid (up to 8 ports) or a list of open ports. Exports the open ports to CSV (all ports with `-Show all`) with the list separator of the computer (`;` on a Belgian Windows). |
-| WebExplain | Web | `explain <Url> [Follow] [Timeout] [DnsServer]` | Shows step by step what happens when you open a website: DNS lookup (hosts file, local DNS cache or which DNS server answered, authoritative or not, with CNAMEs and TTL; `-DnsServer` asks a chosen server directly), the TCP three-way handshake, TLS with protocol, cipher and certificate chain, the HTTP request and the response headers with a short explanation. Ends with a timeline per phase and follows redirects. |
+| PortScan | Discovery | `ports <Target> [Ports] [Timeout] [Banner] [Show] [Ask] [Export]` | TCP connect scan of one host, a range or a subnet. Ports as a single port, list, range or preset (`top`, `web`, `windows`, `mail`, `remote`, `all`). Shows open, closed (refused) and filtered (no answer, firewall), with service explanation, risk notes and optional banners. One host: a table; several hosts: a grid (up to 8 ports) or a list of open ports. Exports the open ports to CSV (all ports with `-Show all`) with the list separator of the computer (`;` on a Belgian Windows). |
+| WebExplain | DNS & Web | `explain <Url> [Follow] [Timeout] [DnsServer]` | Shows step by step what happens when you open a website: DNS lookup (hosts file, local DNS cache or which DNS server answered, authoritative or not, with CNAMEs and TTL; `-DnsServer` asks a chosen server directly), the TCP three-way handshake, TLS with protocol, cipher and certificate chain, the HTTP request and the response headers with a short explanation. Ends with a timeline per phase and follows redirects. |
 | VisualTrace | Connectivity | `trace <Target> [MaxHops] [Timeout] [Probes] [Resolve]` | Traceroute that draws the path hop by hop with latency bars, network zones (LAN, CGNAT, PUBLIC), latency jumps and a compact path map. |
 | AdapterControl | This machine | `nic [Adapter] [Action] [Address] [Gateway] [Dns]` | Choose an adapter and get the actions that fit it: set a static IP (address, subnet, gateway, DNS) or put everything back to automatic (DHCP for IP, gateway and DNS), set DNS servers (or auto), renew or release the DHCP lease, restart, disable or enable the adapter, flush the DNS cache. Shows before and after, asks before applying, checks that a new static IP is free (ping) and puts the old configuration back when setting it fails. Example: `nic ethernet static 192.168.1.50/24 192.168.1.1 1.1.1.1,8.8.8.8`. Most actions need administrator rights. |
 | LanInfo | This machine | `lan [Filter] [View] [All]` | Network configuration per adapter: IP, subnet mask, network range, gateway, DHCP (and DHCP server), DNS, IPv6, MAC and MTU. Marks the adapter of the default route and warns for APIPA addresses. `-View table` gives one line per adapter. |
@@ -179,11 +180,13 @@ The quickest start is to copy `Modules/_Template` to `Modules/<ModuleName>` and 
 | Key | Required | Meaning |
 |-----|----------|---------|
 | `Name`, `Version` | yes | Module name and version. |
-| `Category` | yes | Key of a category in `Core/Categories.psd1`: `local`, `discovery`, `connectivity`, `dns`, `services`, `web`, `calculators` or `security`. Several modules can share a category. |
+| `Category` | yes | Key of a category in `Core/Categories.psd1`: `local`, `discovery`, `connectivity`, `web` (DNS & Web), `security`, `monitoring` or `calculators`. Several modules can share a category. |
 | `Tools` | yes | List of tools. Each tool has `Name`, `Alias`, `Command` and optionally `Description`, `Parameters` and `Examples`. |
 | `MinPSVersion` | no | Minimum PowerShell version, for example `'5.1'`. |
 
 Per tool you can also set `Interactive = $true`. In menu mode the core then does not ask for the parameters, because the tool asks for its own input (like `nic`).
+
+Per tool you can also set `Order` to choose its position in the category menu: lower comes first, the default is 50, and tools with the same `Order` are sorted by name. Discovery uses it to show `scan` (10) before `ports` (20).
 
 Every entry in `Parameters` has a `Name` that matches a parameter of the PowerShell function, plus `Required`, `Default` (shown in menus and help) and `Description`. The order of the list is the positional order in alias mode.
 

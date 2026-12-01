@@ -10,6 +10,7 @@
         @{
             Name        = 'Who is on my network?'
             Alias       = 'scan'
+            Order       = 10   # position in the category menu (lower = higher up)
             Command     = 'Invoke-NRNetScan'
             Description = 'Pings every address of your subnet and combines it with the ARP table, vendor and hostname. No port scan. Only scan networks you own or may scan.'
             Parameters  = @(

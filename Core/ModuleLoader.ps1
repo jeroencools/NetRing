@@ -210,6 +210,11 @@ function Import-NRModuleFolder {
             # Interactive tools ask for their own input in menu mode.
             $interactive = $false
             if ($t.ContainsKey('Interactive')) { $interactive = [bool]$t.Interactive }
+            # Position inside the category menu: lower comes first (default 50).
+            $order = 50
+            if ($t.ContainsKey('Order')) {
+                try { $order = [int]$t.Order } catch { $record.Warnings.Add("tool '$($t.Name)': Order is not a number, 50 used") }
+            }
 
             $tool = [pscustomobject]@{
                 Name        = [string]$t.Name
@@ -219,6 +224,7 @@ function Import-NRModuleFolder {
                 Examples    = $examples
                 Command     = $psModule.ExportedCommands[[string]$t.Command]
                 Interactive = $interactive
+                Order       = $order
                 Module        = $record.Name
                 Category      = $category.Name
                 CategoryKey   = $category.Key
@@ -283,6 +289,6 @@ function Get-NRCategoryTools {
         $Context.Modules |
             Where-Object { $_.Status -eq 'Loaded' -and $_.CategoryKey -eq $Category } |
             ForEach-Object { $_.Tools } |
-            Sort-Object Name
+            Sort-Object Order, Name
     )
 }

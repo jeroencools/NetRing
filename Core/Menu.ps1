@@ -302,5 +302,5 @@ function Start-NRShell {
         if (-not $keepGoing) { break }
     }
     Write-Host ''
-    Write-Host '  Bye.' -ForegroundColor $script:NRTheme.Dim
+    Write-Host "I'm going on an adventure!" -ForegroundColor $script:NRTheme.Dim
 }

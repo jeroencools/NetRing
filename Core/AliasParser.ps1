@@ -42,7 +42,7 @@ function Read-NRParameterValue {
             Write-Host ("  {0} [{1}]: " -f $label, $default) -ForegroundColor $script:NRTheme.Text -NoNewline
         }
         $value = Read-Host
-        if ($null -eq $value) { $value = '' }
+        if ($null -eq $value) { throw 'NR-INPUT-CLOSED' }   # input stream closed: stop asking
         $value = $value.Trim()
 
         if ($value -ne '') { return $value }
@@ -97,7 +97,12 @@ function ConvertTo-NRArguments {
     foreach ($def in $definitions) {
         if ($bound.ContainsKey($def.Name)) { continue }
         if ($def.Required -or $PromptAll) {
-            $value = Read-NRParameterValue -Parameter $def
+            try {
+                $value = Read-NRParameterValue -Parameter $def
+            } catch {
+                if ("$($_.Exception.Message)" -eq 'NR-INPUT-CLOSED') { return $null }
+                throw
+            }
             if ($null -ne $value) { $bound[$def.Name] = $value }
         }
     }

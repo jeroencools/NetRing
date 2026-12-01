@@ -117,24 +117,72 @@ function Get-ExplainHostName {
     return $Uri.DnsSafeHost
 }
 
-function Get-ExplainDnsServers {
-    # The DNS servers of the adapter with the default route (Windows),
-    # or the nameservers in /etc/resolv.conf (Linux, macOS).
-    $list = @()
+function Get-ExplainDnsAdapter {
+    # The adapter Windows uses to reach the internet, chosen the same way
+    # Windows chooses it. Returns @{ Index; Name } or $null.
+    $index = -1
+    # 1. Ask the OS which local address it would use for 8.8.8.8: a UDP
+    #    "connect" sends no packet, but Windows picks the route exactly like
+    #    for real traffic (route + interface metric, connected adapters only).
+    $socket = $null
     try {
-        $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop |
-            Sort-Object { [int]$_.RouteMetric } | Select-Object -First 1
-        $list = @(Get-DnsClientServerAddress -InterfaceIndex $route.ifIndex -AddressFamily IPv4 -ErrorAction Stop |
-            ForEach-Object { $_.ServerAddresses })
-    } catch { }
-    if ($list.Count -eq 0 -and (Test-Path -LiteralPath '/etc/resolv.conf')) {
+        $socket = New-Object System.Net.Sockets.Socket([System.Net.Sockets.AddressFamily]::InterNetwork, [System.Net.Sockets.SocketType]::Dgram, [System.Net.Sockets.ProtocolType]::Udp)
+        $socket.Connect([System.Net.IPAddress]::Parse('8.8.8.8'), 53)
+        $local = $socket.LocalEndPoint.Address.ToString()
+        if ($local -and $local -ne '0.0.0.0') {
+            $address = @(Get-NetIPAddress -IPAddress $local -AddressFamily IPv4 -ErrorAction Stop) | Select-Object -First 1
+            if ($address) { $index = [int]$address.InterfaceIndex }
+        }
+    } catch {
+    } finally {
+        if ($socket) { $socket.Dispose() }
+    }
+    # 2. Fallback: the active default routes (not the stored ones of
+    #    disconnected adapters), lowest route metric + interface metric.
+    if ($index -lt 0) {
         try {
-            foreach ($line in (Get-Content -LiteralPath '/etc/resolv.conf')) {
-                if ($line -match '^\s*nameserver\s+(\d{1,3}(\.\d{1,3}){3})\s*$') { $list += $Matches[1] }
+            $best = [int]::MaxValue
+            foreach ($route in @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -PolicyStore ActiveStore -ErrorAction Stop)) {
+                $adapter = Get-NetAdapter -InterfaceIndex $route.ifIndex -ErrorAction SilentlyContinue
+                if ($adapter -and [string]$adapter.Status -ne 'Up') { continue }
+                $ifMetric = 0
+                try { $ifMetric = [int](Get-NetIPInterface -InterfaceIndex $route.ifIndex -AddressFamily IPv4 -ErrorAction Stop).InterfaceMetric } catch { }
+                $total = [int]$route.RouteMetric + $ifMetric
+                if ($total -lt $best) { $best = $total; $index = [int]$route.ifIndex }
             }
         } catch { }
     }
-    return $list
+    if ($index -lt 0) { return $null }
+    $name = "interface $index"
+    try { $name = [string](Get-NetAdapter -InterfaceIndex $index -ErrorAction Stop).Name } catch {
+        try { $name = [string](Get-NetIPInterface -InterfaceIndex $index -AddressFamily IPv4 -ErrorAction Stop).InterfaceAlias } catch { }
+    }
+    return @{ Index = $index; Name = $name }
+}
+
+function Get-ExplainDnsServers {
+    # The DNS servers of the adapter Windows uses for the internet (Windows),
+    # or the nameservers in /etc/resolv.conf (Linux, macOS).
+    # Returns @{ Adapter; Servers }.
+    $result = @{ Adapter = ''; Servers = @() }
+    $adapter = $null
+    try { $adapter = Get-ExplainDnsAdapter } catch { }
+    if ($adapter) {
+        $result.Adapter = $adapter.Name
+        try {
+            $result.Servers = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.Index -AddressFamily IPv4 -ErrorAction Stop |
+                ForEach-Object { $_.ServerAddresses } | Where-Object { $_ })
+        } catch { }
+    }
+    if ($result.Servers.Count -eq 0 -and (Test-Path -LiteralPath '/etc/resolv.conf')) {
+        try {
+            foreach ($line in (Get-Content -LiteralPath '/etc/resolv.conf')) {
+                if ($line -match '^\s*nameserver\s+(\d{1,3}(\.\d{1,3}){3})\s*$') { $result.Servers += $Matches[1] }
+            }
+            if ($result.Servers.Count -gt 0) { $result.Adapter = '/etc/resolv.conf' }
+        } catch { }
+    }
+    return $result
 }
 
 function Get-ServerNote {
@@ -474,7 +522,13 @@ function Invoke-ExplainDns {
 
     # 3. a DNS server: find out which one answers by asking them in order,
     #    the same order your computer uses.
-    $servers = @(Get-ExplainDnsServers)
+    $dnsInfo = Get-ExplainDnsServers
+    $servers = @($dnsInfo.Servers)
+    if ($dnsInfo.Adapter) {
+        $adapterNote = 'the adapter Windows uses for the internet: its DNS servers are asked in order'
+        if ($dnsInfo.Adapter -eq '/etc/resolv.conf') { $adapterNote = 'the DNS servers of this system' }
+        Write-Field 'Adapter' $dnsInfo.Adapter $script:Theme.Key $adapterNote
+    }
     $answer = $null
     foreach ($server in $servers) {
         Write-Field 'Asked' ("{0} port 53 (UDP)" -f $server) '' (Get-ServerNote $server)
