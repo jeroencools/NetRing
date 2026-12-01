@@ -151,6 +151,7 @@ NetRing/
 │   ├── LanInfo/
 │   ├── NetScan/
 │   ├── PortScan/
+│   ├── Pulse/
 │   ├── VisualTrace/
 │   └── WebExplain/
 │       ├── module.psd1       # Metadata: name, version, menu entries, aliases
@@ -168,6 +169,7 @@ NetRing/
 | VisualTrace | Connectivity | `trace <Target> [MaxHops] [Timeout] [Probes] [Resolve]` | Traceroute that draws the path hop by hop with latency bars, network zones (LAN, CGNAT, PUBLIC), latency jumps and a compact path map. |
 | AdapterControl | This machine | `nic [Adapter] [Action] [Address] [Gateway] [Dns]` | Choose an adapter and get the actions that fit it: set a static IP (address, subnet, gateway, DNS) or put everything back to automatic (DHCP for IP, gateway and DNS), set DNS servers (or auto), renew or release the DHCP lease, restart, disable or enable the adapter, flush the DNS cache. Shows before and after, asks before applying, checks that a new static IP is free (ping) and puts the old configuration back when setting it fails. Example: `nic ethernet static 192.168.1.50/24 192.168.1.1 1.1.1.1,8.8.8.8`. Most actions need administrator rights. |
 | LanInfo | This machine | `lan [Filter] [View] [All]` | Network configuration per adapter: IP, subnet mask, network range, gateway, DHCP (and DHCP server), DNS, IPv6, MAC and MTU. Marks the adapter of the default route and warns for APIPA addresses. `-View table` gives one line per adapter. |
+| Pulse | Monitoring | `pulse [Targets] [Interval] [Duration] [Timeout] [Export]` | Live heartbeat: pings several targets in parallel every round and draws a small latency graph per target, with the last value and the share of answered pings. Automatic targets are the gateway, the DNS server, an internet address and a name, so it can tell where the connection breaks: your own network, beyond it (firewall, modem, provider) or only DNS. Logs every outage (2 or more lost pings in a row) with start, end and duration, ends with a summary and a timeline (the whole run as one bar per target) and saves it to CSV (one row per target: sent, lost, loss %, min/avg/max ms, outages, downtime, status), plus a full log `-log.csv` with one row per round (time and the ms per target, empty = lost, ready for an Excel line chart) and the outages in `-outages.csv` when there were any. Stop with `q`, or set a duration (`10m`, `8h`). |
 
 ## Writing a module
 
@@ -210,4 +212,5 @@ Guidelines for every module:
 - [x] WebExplain module (`explain`)
 - [x] NetScan module (`scan`)
 - [x] PortScan module (`ports`)
+- [x] Pulse module (`pulse`)
 - [ ] Next modules: to be decided
