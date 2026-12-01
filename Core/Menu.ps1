@@ -115,12 +115,21 @@ function Show-NRHelp {
     Write-Host ''
     if ($tool.Parameters.Count -gt 0) {
         Write-Host '  Parameters:' -ForegroundColor $script:NRTheme.Text
-        foreach ($p in $tool.Parameters) {
+        # The flag column grows with the longest default, with 2 spaces after it.
+        $flags = foreach ($p in $tool.Parameters) {
             $flag = 'optional'
             if ($p.Required) { $flag = 'required' }
             elseif ($p.ContainsKey('Default')) { $flag = "default: $($p.Default)" }
+            $flag
+        }
+        $flags = @($flags)
+        $flagWidth = 20
+        foreach ($f in $flags) { if ($f.Length + 2 -gt $flagWidth) { $flagWidth = $f.Length + 2 } }
+        $i = 0
+        foreach ($p in $tool.Parameters) {
+            $flag = $flags[$i]; $i++
             Write-Host ("   {0,-12}" -f $p.Name) -ForegroundColor $script:NRTheme.Key -NoNewline
-            Write-Host ("{0,-20}" -f $flag) -ForegroundColor $script:NRTheme.Dim -NoNewline
+            Write-Host $flag.PadRight($flagWidth) -ForegroundColor $script:NRTheme.Dim -NoNewline
             Write-Host $p.Description -ForegroundColor $script:NRTheme.Muted
         }
         Write-Host ''

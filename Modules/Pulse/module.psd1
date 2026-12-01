@@ -11,6 +11,7 @@
             Name        = 'Pulse: live heartbeat'
             Alias       = 'pulse'
             Command     = 'Invoke-NRPulse'
+            Order       = 10
             Description = 'Pings your gateway, DNS server and the internet every second, draws it live and logs every outage. Stop with q.'
             Interactive = $true   # starts right away with the automatic targets
             Parameters  = @(

@@ -151,7 +151,9 @@ NetRing/
 │   ├── LanInfo/
 │   ├── NetScan/
 │   ├── PortScan/
+│   ├── Connections/
 │   ├── Pulse/
+│   ├── Traffic/
 │   ├── VisualTrace/
 │   └── WebExplain/
 │       ├── module.psd1       # Metadata: name, version, menu entries, aliases
@@ -170,6 +172,8 @@ NetRing/
 | AdapterControl | This machine | `nic [Adapter] [Action] [Address] [Gateway] [Dns]` | Choose an adapter and get the actions that fit it: set a static IP (address, subnet, gateway, DNS) or put everything back to automatic (DHCP for IP, gateway and DNS), set DNS servers (or auto), renew or release the DHCP lease, restart, disable or enable the adapter, flush the DNS cache. Shows before and after, asks before applying, checks that a new static IP is free (ping) and puts the old configuration back when setting it fails. Example: `nic ethernet static 192.168.1.50/24 192.168.1.1 1.1.1.1,8.8.8.8`. Most actions need administrator rights. |
 | LanInfo | This machine | `lan [Filter] [View] [All]` | Network configuration per adapter: IP, subnet mask, network range, gateway, DHCP (and DHCP server), DNS, IPv6, MAC and MTU. Marks the adapter of the default route and warns for APIPA addresses. `-View table` gives one line per adapter. |
 | Pulse | Monitoring | `pulse [Targets] [Interval] [Duration] [Timeout] [Export]` | Live heartbeat: pings several targets in parallel every round and draws a small latency graph per target, with the last value and the share of answered pings. Automatic targets are the gateway, the DNS server, an internet address and a name, so it can tell where the connection breaks: your own network, beyond it (firewall, modem, provider) or only DNS. Logs every outage (2 or more lost pings in a row) with start, end and duration, ends with a summary and a timeline (the whole run as one bar per target) and saves it to CSV (one row per target: sent, lost, loss %, min/avg/max ms, outages, downtime, status), plus a full log `-log.csv` with one row per round (time and the ms per target, empty = lost, ready for an Excel line chart) and the outages in `-outages.csv` when there were any. Stop with `q`, or set a duration (`10m`, `8h`). |
+| Traffic | Monitoring | `traffic [Adapter] [Interval] [Duration] [Export]` | Live download and upload graph of one adapter (automatically the one you use for the internet), read from the byte counters of the adapter itself, so it measures all traffic and needs no administrator rights. Shows the current speed, peak, average and total, ends with a summary and a timeline of the whole run and saves it to CSV, plus a full log `-log.csv` with one row per measurement in Mbit/s and bytes. Stop with `q`. |
+| Connections | Monitoring | `conns [Program] [Interval] [Duration] [State] [Resolve] [Export]` | Live list of the open TCP connections per program, with the server name and its owner (Microsoft, Google, Amazon, ...). Names come from the Windows DNS cache first (the names your programs really looked up), then from a reverse lookup. New connections light up with `+`, closed ones fade with `-`. Connections from one program to the same server and port are merged into one row (`x6`). When the list does not fit, it switches to one line per program; `v` switches the view, the arrow keys and PgUp/PgDn scroll. Filter on a program or PID (`conns chrome`). Ends with a summary per program and a bar chart per owner, and saves both to CSV, plus a log `-log.csv` with every connection seen. Stop with `q`. |
 
 ## Writing a module
 
@@ -213,4 +217,6 @@ Guidelines for every module:
 - [x] NetScan module (`scan`)
 - [x] PortScan module (`ports`)
 - [x] Pulse module (`pulse`)
+- [x] Traffic module (`traffic`)
+- [x] Connections module (`conns`)
 - [ ] Next modules: to be decided
