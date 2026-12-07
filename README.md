@@ -43,14 +43,16 @@ NetRing is a modular command line framework for PowerShell that bundles a collec
 
 <table>
   <tr>
-    <td width="33%"><a href="Img/Screenshot1.png"><img src="Img/Screenshot1.png" alt="Screenshot 1" width="100%"></a></td>
-    <td width="33%"><a href="Img/Screenshot2.png"><img src="Img/Screenshot2.png" alt="Screenshot 2" width="100%"></a></td>
-    <td width="33%"><a href="Img/Screenshot3.png"><img src="Img/Screenshot3.png" alt="Screenshot 3" width="100%"></a></td>
+    <td width="50%"><a href="Img/Screenshot1.png"><img src="Img/Screenshot1.png" alt="Screenshot 1" width="100%"></a></td>
+    <td width="50%"><a href="Img/Screenshot2.png"><img src="Img/Screenshot2.png" alt="Screenshot 2" width="100%"></a></td>
   </tr>
   <tr>
-    <td width="33%"><a href="Img/Screenshot4.png"><img src="Img/Screenshot4.png" alt="Screenshot 4" width="100%"></a></td>
-    <td width="33%"><a href="Img/Screenshot5.png"><img src="Img/Screenshot5.png" alt="Screenshot 5" width="100%"></a></td>
-    <td width="33%"><a href="Img/Screenshot6.png"><img src="Img/Screenshot6.png" alt="Screenshot 6" width="100%"></a></td>
+    <td width="50%"><a href="Img/Screenshot3.png"><img src="Img/Screenshot3.png" alt="Screenshot 3" width="100%"></a></td>
+    <td width="50%"><a href="Img/Screenshot4.png"><img src="Img/Screenshot4.png" alt="Screenshot 4" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="Img/Screenshot5.png"><img src="Img/Screenshot5.png" alt="Screenshot 5" width="100%"></a></td>
+    <td width="50%"><a href="Img/Screenshot6.png"><img src="Img/Screenshot6.png" alt="Screenshot 6" width="100%"></a></td>
   </tr>
 </table>
 
