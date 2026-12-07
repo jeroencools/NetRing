@@ -20,6 +20,7 @@ NetRing is a modular command line framework for PowerShell that bundles a collec
 ## Table of contents
 
 - [Key features](#key-features)
+- [Screenshots](#screenshots)
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Getting started](#getting-started)
@@ -37,6 +38,20 @@ NetRing is a modular command line framework for PowerShell that bundles a collec
 - **Modular by design.** Every tool lives in its own module. A broken or missing module never takes down the framework or any other module.
 - **Network focused.** The toolkit concentrates on network diagnostics, discovery and administration.
 - **Pure PowerShell.** No external installer needed; NetRing runs from the PowerShell console you already use.
+
+## Screenshots
+
+![Screenshot 1](Img/Screenshot1.png)
+
+![Screenshot 2](Img/Screenshot2.png)
+
+![Screenshot 3](Img/Screenshot3.png)
+
+![Screenshot 4](Img/Screenshot4.png)
+
+![Screenshot 5](Img/Screenshot5.png)
+
+![Screenshot 6](Img/Screenshot6.png)
 
 ## How it works
 
@@ -145,6 +160,7 @@ NetRing/
 │   ├── ModuleLoader.ps1      # Discovers, validates and loads modules
 │   ├── AliasParser.ps1       # Tokenizer, argument binding, error boundary
 │   └── Menu.ps1              # Menu engine, built in commands, shell loop
+├── Img/                      # Screenshots used in this README
 ├── Modules/                  # One folder per module
 │   ├── _Template/            # Starting point for a new module (ignored)
 │   ├── AdapterControl/
