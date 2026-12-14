@@ -244,7 +244,7 @@ function ConvertFrom-DigPacket {
         Rd = [bool]($flags -band 0x0100); Ra = [bool]($flags -band 0x0080); Ad = [bool]($flags -band 0x0020); Cd = [bool]($flags -band 0x0010)
         Rcode = $flags -band 0x000F
         Question = @(); Answer = @(); Authority = @(); Additional = @()
-        Size = $B.Length; Edns = $false
+        Size = $B.Length; Edns = $false; Ede = @()
     }
     $qd = Read-DigU16 $B 4; $an = Read-DigU16 $B 6; $ns = Read-DigU16 $B 8; $ar = Read-DigU16 $B 10
     $o = 12
@@ -265,7 +265,23 @@ function ConvertFrom-DigPacket {
             $len = Read-DigU16 $B ($o + 8)
             $o += 10
             if ($o + $len -gt $B.Length) { throw 'Record runs past the end of the packet.' }
-            if ($type -eq 41) { $msg.Edns = $true; $o += $len; continue }   # OPT: not a real record
+            if ($type -eq 41) {
+                # OPT: not a real record. Its options may hold an Extended DNS Error (code 15).
+                $msg.Edns = $true
+                $p = $o
+                while ($p + 4 -le $o + $len) {
+                    $code = Read-DigU16 $B $p
+                    $olen = Read-DigU16 $B ($p + 2)
+                    if ($code -eq 15 -and $olen -ge 2 -and $p + 4 + $olen -le $o + $len) {
+                        $etext = ''
+                        if ($olen -gt 2) { $etext = [System.Text.Encoding]::UTF8.GetString($B, $p + 6, $olen - 2) }
+                        $msg.Ede += , @{ Code = (Read-DigU16 $B ($p + 4)); Text = $etext }
+                    }
+                    $p += 4 + $olen
+                }
+                $o += $len
+                continue
+            }
             $data = ConvertFrom-DigRdata $B $o $len $type
             $o += $len
             $list += , @{ Name = $n[0]; Type = Get-DigTypeName $type; Class = $class; Ttl = $ttl; Data = $data[0]; Value = $data[1] }
@@ -751,6 +767,287 @@ function Get-DigKnownPath {
 }
 
 # ----------------------------------------------------------------------------
+# Compare: the same question to several resolvers at once
+# ----------------------------------------------------------------------------
+
+# Public resolvers in the comparison. Add or remove rows here.
+$script:PublicResolvers = @(
+    @{ Name = 'Google';        Ip = '8.8.8.8' }
+    @{ Name = 'Cloudflare';    Ip = '1.1.1.1' }
+    @{ Name = 'Quad9';         Ip = '9.9.9.9' }
+    @{ Name = 'Cisco OpenDNS'; Ip = '208.67.222.222' }
+)
+
+# Extended DNS Errors (RFC 8914): the reason a resolver gives with its answer.
+$script:EdeNames = @{
+    0 = 'Other'; 3 = 'Stale Answer'; 4 = 'Forged Answer'; 6 = 'DNSSEC Bogus'; 9 = 'DNSKEY Missing'
+    13 = 'Cached Error'; 15 = 'Blocked'; 16 = 'Censored'; 17 = 'Filtered'; 18 = 'Prohibited'
+    20 = 'Not Authoritative'; 22 = 'No Reachable Authority'; 23 = 'Network Error'
+}
+
+function Format-DigEde {
+    param($Ede)
+    $name = $script:EdeNames[[int]$Ede.Code]
+    if (-not $name) { $name = 'code {0}' -f $Ede.Code }
+    $text = 'EDE {0} {1}' -f $Ede.Code, $name
+    if ($Ede.Text) { $text += (': {0}' -f $Ede.Text) }
+    return $text
+}
+
+function Get-DigErrorText {
+    # Short, readable text for a network error. 'refused' means someone
+    # answered "no" (port closed or a firewall with Reject); 'timeout' means
+    # nobody answered (a firewall with Drop, or the packet got lost).
+    param($ErrorRecord)
+    $text = $ErrorRecord.Exception.Message
+    if ($ErrorRecord.Exception.InnerException) { $text = $ErrorRecord.Exception.InnerException.Message }
+    if ($text -match 'timeout|timed out|did not properly respond|period of time') { return 'no answer (timeout)' }
+    if ($text -match 'refused|forcibly closed|actively refused|reset') { return 'refused' }
+    if ($text -match 'unreachable') { return 'network unreachable' }
+    return $text
+}
+
+function Invoke-DigParallel {
+    # Sends the same question to several servers at the same time over UDP
+    # and collects the answers as they arrive. Results come back in the same
+    # order as the targets, in the shape of Send-DigQuery.
+    param($Targets, [string]$Name, [string]$Type, [int]$Timeout = $script:Timeout, [int]$Port = 53)
+
+    $typeNumber = Get-DigTypeNumber $Type
+    $jobs = @()
+    foreach ($t in $Targets) {
+        $r = @{ Ok = $false; Error = ''; Ms = 0; Msg = $null; Transport = 'UDP'; Server = $t.Server; Name = $Name; Type = $Type; Sent = 0 }
+        $job = @{ Target = $t; Result = $r; Udp = $null; Watch = $null; Id = 0; Ip = $null; Done = $false }
+        try {
+            $ip = [System.Net.IPAddress]::Parse($t.Server)
+            $id = Get-Random -Minimum 1 -Maximum 65535
+            $packet = New-DigQuery -Name $Name -Type $typeNumber -Recurse ([bool]$t.Recurse) -Edns $true -Id $id
+            $udp = New-Object System.Net.Sockets.UdpClient($ip.AddressFamily)
+            $job.Udp = $udp; $job.Id = $id; $job.Ip = $ip
+            $udp.Connect($ip, $Port)
+            $job.Watch = [System.Diagnostics.Stopwatch]::StartNew()
+            [void]$udp.Send($packet, $packet.Length)
+            $r.Sent = $packet.Length
+        } catch {
+            $r.Error = Get-DigErrorText $_
+            $job.Done = $true
+        }
+        $jobs += , $job
+    }
+
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($clock.ElapsedMilliseconds -lt $Timeout) {
+        $open = 0
+        foreach ($j in $jobs) {
+            if ($j.Done) { continue }
+            $open++
+            try {
+                # Poll: is there something to read? An ICMP "port unreachable"
+                # (Reject) also shows up here and makes Receive throw.
+                if (-not $j.Udp.Client.Poll(0, [System.Net.Sockets.SelectMode]::SelectRead)) {
+                    # Linux keeps an ICMP error as a pending socket error instead.
+                    $soError = [int]$j.Udp.Client.GetSocketOption([System.Net.Sockets.SocketOptionLevel]::Socket, [System.Net.Sockets.SocketOptionName]::Error)
+                    if ($soError -eq 0) { continue }
+                    if ($soError -in @(111, 10054, 10061)) { throw 'refused' }   # port unreachable
+                    throw ('unreachable (socket error {0})' -f $soError)          # host or network unreachable
+                }
+                $ep = New-Object System.Net.IPEndPoint($j.Ip, 0)
+                $bytes = $j.Udp.Receive([ref]$ep)
+                if ($bytes.Length -lt 2 -or ([int]$bytes[0] * 256 + [int]$bytes[1]) -ne $j.Id) { continue }
+                $j.Result.Ms = [int]$j.Watch.ElapsedMilliseconds
+                $j.Result.Msg = ConvertFrom-DigPacket $bytes
+                $j.Result.Ok = $true
+            } catch {
+                $j.Result.Ms = [int]$j.Watch.ElapsedMilliseconds
+                $j.Result.Error = Get-DigErrorText $_
+            }
+            $j.Done = $true
+        }
+        if ($open -eq 0) { break }
+        Start-Sleep -Milliseconds 5
+    }
+
+    $results = @()
+    foreach ($j in $jobs) {
+        if (-not $j.Done) { $j.Result.Error = 'no answer (timeout)'; $j.Result.Ms = $Timeout }
+        if ($j.Udp) { $j.Udp.Dispose() }
+        # Too big for UDP or an old server without EDNS: ask that one again on its own.
+        if ($j.Result.Ok -and ($j.Result.Msg.Tc -or $j.Result.Msg.Rcode -eq 1)) {
+            $j.Result = Send-DigQuery -Server $j.Target.Server -Name $Name -Type $Type -Recurse ([bool]$j.Target.Recurse)
+        }
+        $results += , $j.Result
+    }
+    return , $results
+}
+
+function Get-DigVerdict {
+    # Compares one answer with the reference answer.
+    # Returns @(text, color, key) with key one of: ref same partly other blocked
+    # nxdomain sinkhole nodata redirect error refused timeout.
+    param($Result, $Reference, [string]$Type, [bool]$IsReference)
+
+    if (-not $Result.Ok) {
+        if ($Result.Error -match 'timeout') { return @('no answer: dropped on the way (firewall?)', $script:Theme.Fire, 'timeout') }
+        if ($Result.Error -eq 'refused') { return @('refused (port closed or firewall Reject)', $script:Theme.Fire, 'refused') }
+        return @($Result.Error, $script:Theme.Fire, 'error')
+    }
+    $m = $Result.Msg
+    $ede = @()
+    if ($m.ContainsKey('Ede')) { $ede = @($m.Ede | Where-Object { $_ }) }
+    $block = @($ede | Where-Object { [int]$_.Code -in @(15, 16, 17, 18) })
+    if ($block.Count -gt 0) { return @(('BLOCKED  {0}' -f (Format-DigEde $block[0])), $script:Theme.Fire, 'blocked') }
+    if ($m.Rcode -notin @(0, 3)) {
+        $t = $script:Rcodes[[int]$m.Rcode]
+        if (-not $t) { $t = 'RCODE {0}' -f $m.Rcode }
+        if ($ede.Count -gt 0) { $t += ('  {0}' -f (Format-DigEde $ede[0])) }
+        return @($t, $script:Theme.Fire, 'error')
+    }
+    if ($IsReference) { return @('reference', $script:Theme.Ok, 'ref') }
+    if (-not $Reference) { return @('', $script:Theme.Muted, 'same') }
+
+    $refMsg = $Reference.Msg
+    $mine = @($m.Answer | Where-Object { $_.Type -eq $Type } | ForEach-Object { $_.Data.ToLowerInvariant() })
+    $theirs = @($refMsg.Answer | Where-Object { $_.Type -eq $Type } | ForEach-Object { $_.Data.ToLowerInvariant() })
+
+    if ($m.Rcode -eq 3 -and $refMsg.Rcode -ne 3) { return @('NXDOMAIN while the name exists: hidden (blocked?)', $script:Theme.Fire, 'nxdomain') }
+    if ($m.Rcode -ne 3 -and $refMsg.Rcode -eq 3 -and $mine.Count -gt 0) { return @('answer for a name that does not exist (redirect?)', $script:Theme.Warn, 'redirect') }
+    if ($Type -in @('A', 'AAAA') -and $mine.Count -gt 0) {
+        $sink = @($mine | Where-Object { $_ -in @('0.0.0.0', '::') -or ((Test-DigPrivate $_) -and ($theirs -notcontains $_)) })
+        $refPrivate = @($theirs | Where-Object { Test-DigPrivate $_ })
+        if ($sink.Count -gt 0 -and $refPrivate.Count -eq 0) { return @(('blocked: points to {0} (sinkhole)' -f $sink[0]), $script:Theme.Fire, 'sinkhole') }
+    }
+    $a = ($mine | Sort-Object) -join ' '
+    $b = ($theirs | Sort-Object) -join ' '
+    if ($a -eq $b) { return @('same', $script:Theme.Ok, 'same') }
+    if ($mine.Count -eq 0) { return @(('no {0} record (NODATA)' -f $Type), $script:Theme.Warn, 'nodata') }
+    $overlap = @($mine | Where-Object { $theirs -contains $_ })
+    if ($overlap.Count -gt 0) { return @('partly the same', $script:Theme.Muted, 'partly') }
+    return @('other addresses', $script:Theme.Warn, 'other')
+}
+
+function Format-DigAnswerShort {
+    # The answer of one resolver in one short cell.
+    param($Result, [string]$Type, [int]$Width)
+    if (-not $Result.Ok) { return '-' }
+    $m = $Result.Msg
+    if ($m.Rcode -eq 3) { return 'NXDOMAIN' }
+    if ($m.Rcode -ne 0) { return '-' }
+    $data = @($m.Answer | Where-Object { $_.Type -eq $Type } | ForEach-Object { $_.Data } | Sort-Object)
+    if ($data.Count -eq 0) {
+        $cn = @($m.Answer | Where-Object { $_.Type -eq 'CNAME' })
+        if ($cn.Count -gt 0) { return ('CNAME {0}' -f $cn[0].Data) }
+        return '(no record)'
+    }
+    $text = $data[0]
+    if ($data.Count -gt 1) { $text += (' +{0}' -f ($data.Count - 1)) }
+    if ($text.Length -gt $Width) { $text = $text.Substring(0, $Width - 3) + '...' }
+    return $text
+}
+
+function Invoke-DigCompare {
+    # Asks your own DNS server(s), the public resolvers and the authoritative
+    # name server the same question at the same time and shows the differences.
+    param([string]$Name, [string]$Type, [string[]]$Own, [string]$OwnNote)
+
+    $t = $script:Theme
+    Write-Host ''
+    Write-Host ('  Compare resolvers   {0} {1}' -f $Name, $Type) -ForegroundColor $t.Title
+    Write-Host ('  {0}' -f ($script:Sym.H * 30)) -ForegroundColor $t.Title
+
+    # Who to ask.
+    $rows = @()
+    $ownWord = 'your DNS'
+    if ($OwnNote -match 'chosen by you') { $ownWord = 'chosen' }
+    foreach ($o in $Own) { $rows += , @{ Label = ('{0} {1}' -f $ownWord, $o); Server = $o; Recurse = $true; Kind = 'own' } }
+    foreach ($p in $script:PublicResolvers) {
+        if ($Own -contains $p.Ip) { continue }
+        $rows += , @{ Label = ('{0} {1}' -f $p.Name, $p.Ip); Server = $p.Ip; Recurse = $true; Kind = 'public' }
+    }
+    # The owner of the name: its zone and name servers, looked up through your DNS server.
+    $authNote = ''
+    $known = Get-DigKnownPath -Name $Name -Helper $Own[0]   # returns the array as one object: no @() around it
+    if ($known.Count -gt 1) {
+        $zone = $known[$known.Count - 1]
+        $ns = @($zone.Servers | Where-Object { $_.Ip } | Select-Object -First 1)
+        if ($ns.Count -gt 0) {
+            $rows += , @{ Label = ('owner {0}' -f $ns[0].Name.TrimEnd('.')); Server = $ns[0].Ip; Recurse = $false; Kind = 'auth' }
+        } else { $authNote = 'the name servers of the owner have no address' }
+    } else { $authNote = 'could not find the name servers of the owner' }
+
+    Write-Host ('  asking {0} servers at the same time ...' -f $rows.Count) -ForegroundColor $t.Dim
+    $results = Invoke-DigParallel -Targets $rows -Name $Name -Type $Type
+
+    # Reference: the owner when it answered, otherwise your own DNS server.
+    $refIndex = -1
+    for ($i = 0; $i -lt $rows.Count; $i++) {
+        if ($rows[$i].Kind -eq 'auth' -and $results[$i].Ok -and $results[$i].Msg.Rcode -in @(0, 3)) { $refIndex = $i }
+    }
+    $refText = 'the owner of the name (authoritative server)'
+    if ($refIndex -lt 0) {
+        for ($i = 0; $i -lt $rows.Count; $i++) {
+            if ($rows[$i].Kind -eq 'own' -and $results[$i].Ok -and $results[$i].Msg.Rcode -in @(0, 3)) { $refIndex = $i; break }
+        }
+        $refText = 'your own DNS server (the owner could not be asked)'
+    }
+    $reference = $null
+    if ($refIndex -ge 0) { $reference = $results[$refIndex] }
+
+    # Table.
+    $w1 = 30; $w2 = 30
+    foreach ($r in $rows) { if ($r.Label.Length + 2 -gt $w1) { $w1 = [math]::Min(44, $r.Label.Length + 2) } }
+    Write-Host ''
+    Write-Host ('  {0}{1}{2,8} {3,7}   {4}' -f 'Resolver'.PadRight($w1), 'Answer'.PadRight($w2), 'TTL', 'Time', 'Verdict') -ForegroundColor $t.Dim
+    $seen = @{}
+    for ($i = 0; $i -lt $rows.Count; $i++) {
+        $row = $rows[$i]; $res = $results[$i]
+        $v = Get-DigVerdict -Result $res -Reference $reference -Type $Type -IsReference ($i -eq $refIndex)
+        $seen[$v[2]] = $true
+        $ttl = ''
+        if ($res.Ok) {
+            $tt = @($res.Msg.Answer | Where-Object { $_.Type -eq $Type } | ForEach-Object { $_.Ttl })
+            if ($tt.Count -gt 0) { $ttl = '{0} s' -f ($tt | Measure-Object -Minimum).Minimum }
+        }
+        $ms = ''
+        if ($res.Ok) { $ms = '{0} ms' -f $res.Ms }
+        $label = $row.Label
+        if ($label.Length -gt $w1 - 1) { $label = $label.Substring(0, $w1 - 4) + '...' }
+        $labelColor = $t.Text
+        if ($row.Kind -eq 'auth') { $labelColor = $t.Key }
+        Write-Host ('  {0}' -f $label.PadRight($w1)) -ForegroundColor $labelColor -NoNewline
+        Write-Host (Format-DigAnswerShort $res $Type ($w2 - 2)).PadRight($w2) -ForegroundColor $t.Data -NoNewline
+        Write-Host ('{0,8} {1,7}   ' -f $ttl, $ms) -ForegroundColor $t.Muted -NoNewline
+        Write-Host $v[0] -ForegroundColor $v[1]
+    }
+
+    # What it means.
+    Write-Host ''
+    Write-Host '  Result' -ForegroundColor $t.Title
+    if ($reference) { Write-Host ('   Reference: {0}.' -f $refText) -ForegroundColor $t.Muted }
+    else { Write-Host '   No server gave a usable answer to compare with.' -ForegroundColor $t.Fire }
+    if ($authNote) { Write-Host ('   Owner: {0}.' -f $authNote) -ForegroundColor $t.Muted }
+    if ($seen.ContainsKey('blocked') -or $seen.ContainsKey('nxdomain') -or $seen.ContainsKey('sinkhole')) {
+        Write-Host '   At least one resolver hides this name: it is on a block list (court order, Kansspelcommissie,' -ForegroundColor $t.Fire
+        Write-Host '   malware or content filter). The website itself still exists, only the signpost is gone.' -ForegroundColor $t.Fire
+    }
+    if ($seen.ContainsKey('redirect')) { Write-Host '   A resolver answers for a name that does not exist: it sends you to its own page (redirect).' -ForegroundColor $t.Warn }
+    if ($seen.ContainsKey('other') -or $seen.ContainsKey('partly')) {
+        Write-Host '   Other addresses are normal for big sites: a CDN gives every resolver the servers closest to it.' -ForegroundColor $t.Muted
+    }
+    if ($seen.ContainsKey('timeout')) {
+        Write-Host '   No answer: the question or the answer was dropped. Usually a firewall that only lets DNS through' -ForegroundColor $t.Muted
+        Write-Host '   to your own DNS server (Drop: silent, so you wait until the timeout).' -ForegroundColor $t.Muted
+    }
+    if ($seen.ContainsKey('refused')) { Write-Host '   Refused: something answered "no" (Reject): you know at once, no waiting.' -ForegroundColor $t.Muted }
+    if ($reference -and -not ($seen.ContainsKey('blocked') -or $seen.ContainsKey('nxdomain') -or $seen.ContainsKey('sinkhole') -or $seen.ContainsKey('redirect'))) {
+        Write-Host '   No resolver hides or changes this name.' -ForegroundColor $t.Ok
+    }
+    if ($refIndex -ge 0 -and $rows[$refIndex].Kind -eq 'auth') {
+        Write-Host '   A lower TTL than the owner means that resolver answered from its cache.' -ForegroundColor $t.Dim
+    }
+    Write-Host ''
+}
+
+# ----------------------------------------------------------------------------
 # Output
 # ----------------------------------------------------------------------------
 
@@ -791,6 +1088,9 @@ function Write-DigClassic {
     Write-Host ('; <<>> NetRing dig <<>> {0} {1} @{2}' -f $Name.TrimEnd('.'), $Type, $Query.Server) -ForegroundColor $dim
     Write-Host (';; ->>HEADER<<- opcode: QUERY, status: {0}, id: {1}' -f $script:Rcodes[[int]$m.Rcode], $m.Id) -ForegroundColor $dim
     Write-Host (';; flags: {0}; QUERY: {1}, ANSWER: {2}, AUTHORITY: {3}, ADDITIONAL: {4}' -f (Format-DigFlags $m), $m.Question.Count, $m.Answer.Count, $m.Authority.Count, $m.Additional.Count) -ForegroundColor $dim
+    $edeList = @()
+    if ($m.ContainsKey('Ede')) { $edeList = @($m.Ede | Where-Object { $_ }) }
+    foreach ($e in $edeList) { Write-Host ('; EDE: {0}' -f ((Format-DigEde $e) -replace '^EDE ', '')) -ForegroundColor $script:Theme.Warn }
     Write-Host ''
     Write-Host ';; QUESTION SECTION:' -ForegroundColor $script:Theme.Title
     foreach ($q in $m.Question) { Write-Host ('{0}            IN      {1}' -f (';' + $q.Name).PadRight(24), $q.Type) -ForegroundColor $script:Theme.Muted }
@@ -872,6 +1172,7 @@ function Invoke-NRDig {
         if ($lw.StartsWith('@')) { $srv = $w.Substring(1); continue }
         if ($lw -in @('+short', 'short')) { $mode = 'short'; continue }
         if ($lw -in @('+trace', 'trace')) { $mode = 'trace'; continue }
+        if ($lw -in @('+compare', 'compare', 'cmp')) { $mode = 'compare'; continue }
         if ($lw -in @('+dig', 'dig', 'classic')) { $mode = 'dig'; continue }
         if ($lw -in @('full', '+full')) { if (-not $mode) { $mode = 'full' }; continue }
         if ($lw -eq 'auto') { continue }
@@ -907,6 +1208,16 @@ function Invoke-NRDig {
         if (-not $ip) { throw "Could not find the address of DNS server '$srv'." }
         $serverNote = "{0} ({1})" -f $srv, $serverNote
         $srv = $ip
+    }
+
+    if ($mode -eq 'compare') {
+        $own = @($srv)
+        if ($serverNote -notmatch 'chosen by you') {
+            $own = @($adapter.Dns | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -First 2)
+            if ($own.Count -eq 0) { $own = @($srv) }
+        }
+        Invoke-DigCompare -Name $qname -Type $qtype -Own $own -OwnNote $serverNote
+        return
     }
 
     # 1. Ask your DNS server, the way your PC does (recursion desired).
