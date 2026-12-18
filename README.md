@@ -75,9 +75,38 @@ Because modules only talk to the core and never to each other directly, you can 
 
 ## Getting started
 
+### 1. Get the files
+
+Put NetRing in a folder of your choice, for example `C:\Tools\NetRing`.
+
 ```powershell
-# Clone or download the repository
-cd NetRing
+git clone https://github.com/jeroencools/NetRing.git C:\Tools\NetRing
+```
+
+Or download the ZIP from GitHub and extract it. Windows marks every file from a downloaded ZIP as "from the internet", and PowerShell then refuses to load the unsigned scripts (every module shows up as failed). Remove that mark once:
+
+```powershell
+Get-ChildItem -Path C:\Tools\NetRing -Recurse | Unblock-File
+```
+
+With `git clone` this step is not needed.
+
+### 2. Allow scripts (once)
+
+Windows PowerShell blocks all scripts by default. Allow local scripts for your own account; this needs no administrator rights:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+```
+
+`RemoteSigned` runs scripts on your own disk and still blocks unsigned scripts from the internet. If you would rather not change it permanently, allow scripts for the current window only with `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` (you have to repeat that in every new window).
+
+On a managed computer (school or company) the policy may be set by Group Policy or Intune. `Get-ExecutionPolicy -List` shows it: when `MachinePolicy` or `UserPolicy` is `AllSigned` or `Restricted`, the commands above have no effect and NetRing can only run when its scripts are signed.
+
+### 3. Start NetRing
+
+```powershell
+cd C:\Tools\NetRing
 
 # Start the toolkit
 .\NetRing.ps1
@@ -86,11 +115,70 @@ cd NetRing
 .\NetRing.ps1 trace 8.8.8.8
 ```
 
-If script execution is blocked on your system, allow it for the current session only:
+### 4. Start NetRing from anywhere (optional)
+
+Add a small `netring` command to your PowerShell profile. Run this once from the NetRing folder:
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+cd C:\Tools\NetRing
+if (-not (Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force | Out-Null }
+Add-Content -Path $PROFILE -Value ("function netring {{ & '{0}' @args }}" -f (Resolve-Path .\NetRing.ps1).Path)
+. $PROFILE
 ```
+
+From now on you can type `netring` in every PowerShell window, also with an alias and its parameters:
+
+```powershell
+netring
+netring trace 8.8.8.8
+netring dig vibo.be compare
+```
+
+Good to know:
+
+- The profile is a script too, so it only loads when scripts are allowed (step 2).
+- Windows PowerShell 5.1 and PowerShell 7 each have their own profile. Use both? Run the commands in both.
+- Moved the NetRing folder? Open the profile with `notepad $PROFILE` and fix the path.
+- Update NetRing with `git -C C:\Tools\NetRing pull` (or download and unblock the new ZIP).
+
+### Update
+
+With git:
+
+```powershell
+git -C C:\Tools\NetRing pull
+```
+
+Modules you added yourself in their own folder under `Modules` are left alone by `git pull`. Did you change one of the NetRing files itself? Then git refuses to overwrite it; keep your change aside with `git -C C:\Tools\NetRing stash` first.
+
+With the ZIP: copy your own modules (if any) somewhere safe, delete the NetRing folder, extract the new ZIP to the same place, put your modules back and unblock the files again (step 1). Extracting over the old folder works too, but files that were removed from NetRing then stay behind.
+
+The `netring` command in your profile keeps working as long as the folder stays in the same place. Is NetRing still open? Type `reload` to load the new modules, or restart it.
+
+### Uninstall
+
+Close NetRing first, then:
+
+```powershell
+# 1. Remove the netring command from your profile (other lines in the profile stay)
+(Get-Content $PROFILE) | Where-Object { $_ -notmatch '^function netring \{' } | Set-Content $PROFILE
+Remove-Item Function:\netring -ErrorAction SilentlyContinue
+
+# 2. Remove the NetRing folder
+Remove-Item -Path C:\Tools\NetRing -Recurse -Force
+```
+
+Optional:
+
+```powershell
+# 3. Remove your saved results (CSV exports of ports, pulse, traffic and conns)
+Remove-Item -Path (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'NetRing') -Recurse -Force
+
+# 4. Put the execution policy back to the default (only if no other script of yours needs it)
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy Undefined
+```
+
+Using both Windows PowerShell 5.1 and PowerShell 7? Run step 1 in both, as each has its own profile.
 
 ## Usage
 
